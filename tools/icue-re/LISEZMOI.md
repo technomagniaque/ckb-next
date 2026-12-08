@@ -55,3 +55,17 @@ Les fichiers ne s'ouvrent qu'en mode logiciel (sinon statut `0x03`).
   la liste d'éclairages (`69 6c`), une liste d'indicateurs (`af 0b`), puis le nom
   (longueur u16 + texte).
 - Blob (`0b b1 02`) : XML `cereal` compressé zlib (copie du profil propre à iCUE).
+
+## Commandes, statuts et propriétés (tables Qt `bragiprotocol` d'`iCUE.dll`)
+
+- `CommandId` : SetProperty 0x01, GetProperty 0x02, GetMultipleProperties 0x03, Test 0x04,
+  UnbindBuffers 0x05, WriteBufferBegin 0x06, WriteBuffer 0x07, ReadBuffer 0x08,
+  DescribeBuffer 0x09, CalibrationControl 0x0a, CreateFile 0x0b, RemoveFile 0x0c, OpenFile 0x0d,
+  ResetDefault 0x0f, ApplyFirmware 0x10, PairingControl 0x11, Ping 0x12,
+  LightingChannelAutodetectionControl 0x14, ApplySubsystemSettings 0x15,
+  ApplyFirmwareExtended 0x16.
+- `Status` : Success 0, InvalidArgument 1, InsufficientBufferSize 2, InvalidState 3,
+  CommandNotSupported 4, PropertyNotSupported 5, InvalidDeviceAddress 6, HardwareError 7,
+  InvalidOperation 8, InvalidFirmwareFile 9.
+- `PropertyId` : 152 entrées dans `bragi_properties.txt` (ex. OperatingMode 0x03,
+  ActiveHardwareProfileIndex 0x6e, TotalStorageSize 0x3d, FreeStorageSize 0x3e).
