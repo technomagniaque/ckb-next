@@ -32,21 +32,30 @@ python3 bragi_hwprofile.py --peripherique $H sauvegarder ~/Projets/icue-re/sauve
 Attendu : 5 emplacements, profil 1 « HW Profile 1 » (9 fichiers), DPI 2000/3000/5000/8000/20000,
 sniper 400 ; `sauvegarde écrite dans …`. La souris doit fonctionner normalement après.
 
-## Essai 2 — modification réversible du DPI sniper (simulation puis réel)
+## Essai 2 — écriture réversible et contrôle physique
 
+La Scimitar Elite Wireless SE **n'a pas de bouton « sniper »** : le palier sniper existe dans le
+fichier `0x6d68` mais aucun bouton ne l'active par défaut. Le contrôle physique se fait donc sur
+un palier 1-5, que le bouton central (16) fait défiler (le voyant prend la couleur du palier :
+palier 1 = rouge `#ff0000`).
+
+2a — écriture et relecture (fait le 2026-12-08 19:26 EST : sniper 400 → 800, relu à l'identique) :
 ```bash
-python3 bragi_hwprofile.py --peripherique $H modifier 1 --dpi sniper=800            # simulation : n'écrit rien
+python3 bragi_hwprofile.py --peripherique $H modifier 1 --dpi sniper=800            # simulation
 python3 bragi_hwprofile.py --peripherique $H modifier 1 --dpi sniper=800 --ecrire   # réel
-python3 bragi_hwprofile.py --peripherique $H afficher 1                              # sniper doit valoir 800
 ```
-Contrôle physique : maintenir le bouton « sniper » de la souris → le pointeur doit ralentir à 800
-au lieu de 400 (mode matériel). Puis **retour à l'état d'origine** depuis la sauvegarde automatique
-affichée (`sauvegarde automatique : …avant-modification-profil-1`) :
+2b — retour à l'état d'origine depuis la sauvegarde automatique affichée :
 ```bash
-python3 bragi_hwprofile.py --peripherique $H restaurer <dossier de la sauvegarde automatique>          # simulation
-python3 bragi_hwprofile.py --peripherique $H restaurer <dossier de la sauvegarde automatique> --ecrire
+python3 bragi_hwprofile.py --peripherique $H restaurer <dossier …avant-modification-profil-1> --ecrire
 python3 bragi_hwprofile.py --peripherique $H afficher 1                              # sniper = 400
 ```
+2c — contrôle physique : palier 1 de 2000 à 400 DPI.
+```bash
+python3 bragi_hwprofile.py --peripherique $H modifier 1 --dpi 1=400 --ecrire
+```
+Faire défiler les paliers avec le bouton central jusqu'au voyant rouge (palier 1) : le pointeur
+doit être nettement plus lent qu'avant (Étienne vérifie). Puis restaurer depuis la nouvelle
+sauvegarde automatique et vérifier `afficher 1` (palier 1 = 2000).
 
 ## Essai 3 — format de CreateFile / RemoveFile (seulement si 1 et 2 sont bons)
 
