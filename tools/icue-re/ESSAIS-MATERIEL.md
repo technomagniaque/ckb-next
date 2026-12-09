@@ -2,7 +2,7 @@
 
 Préparés par Claude le 2026-12-09 (Étienne : « les essais sur le matériel sont lancés par
 Antigravity »). Outils : `tools/icue-re/outils/` de la branche `feat/bragi-hwprofiles`
-(`technomagniaque/ckb-next`). Tests hors ligne : `python3 -m unittest test_bragi_hwprofile` → 16 OK.
+(`technomagniaque/ckb-next`). Tests hors ligne : `python3 -m unittest test_bragi_hwprofile` → 28 OK.
 
 Matériel : récepteur `1b1c:2b00` sur le Z640, interface Bragi = `hidraw` page `0xFF42` usage 1
 (`/dev/hidraw3` le 2026-12-08 — **vérifier avant** : le numéro change si on rebranche) :
@@ -91,3 +91,52 @@ cd ~/Projets/ckb-next && git pull && cd tools/icue-re/outils && python3 -m unitt
 python3 bragi_essais_fichiers.py --peripherique $H --journal ~/Projets/icue-re/sauvegardes/$(date +%F_%H-%M-%S)_essai3b.json
 echo "code de sortie : $?"
 ```
+
+**Résultat de l'essai 3b (2026-12-08 21:50 EST, Claude du Z640, code de sortie 0)** : CreateFile =
+`[0b <FileId u16 LE>]` sans taille, accepté pour l'identifiant suivant (`0x6d69`), 16 octets réservés,
+fichier ajouté à `FileListing` ; RemoveFile = `[0c <FileId u16 LE>]` ; `ProfilesList` jamais modifiée ;
+état revenu à l'identique.
+
+## Essai 4 — créer, activer et effacer un profil (à lancer seulement sur ordre du coordinateur)
+
+Code : `bragi_hwprofile.py` (`creer`, `activer`, `effacer`). La copie suit **seulement** les champs de
+référence connus (racine `1e f1` : 12 u16 à l'offset 6 ; affectation `3d ac` : champ fichier de chaque
+entrée de 8 octets ; conteneur `0b b1 01` : offset 9) ; le blob zlib `0b b1 02`, les propriétés `3d d4`,
+les actions `6e 07`, les indicateurs `af 0b` et les éclairages vides `69 6c` sont copiés tels quels.
+Une couche inconnue fait refuser la copie. Ordre : CreateFile des 9 fichiers un par un (identifiant
+suivant), écriture et relecture de chacun, **ProfilesList en dernier** ; en cas d'erreur, ProfilesList
+rétablie puis RemoveFile des fichiers créés dans l'ordre inverse. Effacement : ProfilesList d'abord
+(emplacement à 0), puis RemoveFile ; refusé pour le profil actif et pour le dernier profil.
+
+Inconnues que l'essai doit lever : la souris accepte-t-elle une ProfilesList écrite par l'hôte sans
+mise à jour du journal `FileChangesJournal` (0x25) ? Le changement de profil actif (0x6e) est-il
+accepté en mode matériel et appliqué tout de suite ?
+
+```bash
+S=~/Projets/icue-re/sauvegardes
+python3 bragi_hwprofile.py --peripherique $H sauvegarder $S/$(date +%F_%H-%M-%S)_avant-essai4
+python3 bragi_hwprofile.py --peripherique $H creer 2 --depuis 1 --nom "Essai 2"            # simulation
+python3 bragi_hwprofile.py --peripherique $H creer 2 --depuis 1 --nom "Essai 2" --ecrire   # 4a
+python3 bragi_hwprofile.py --peripherique $H lister                                        # 1 et 2 occupés
+python3 bragi_hwprofile.py --peripherique $H afficher 2                                    # mêmes DPI que 1
+python3 bragi_hwprofile.py --peripherique $H activer 2 --ecrire                            # 4b
+python3 bragi_hwprofile.py --peripherique $H lister                                        # actif = 2
+python3 bragi_hwprofile.py --peripherique $H activer 1 --ecrire                            # 4c
+python3 bragi_hwprofile.py --peripherique $H effacer 2                                     # simulation
+python3 bragi_hwprofile.py --peripherique $H effacer 2 --ecrire                            # 4d
+python3 bragi_hwprofile.py --peripherique $H sauvegarder $S/$(date +%F_%H-%M-%S)_apres-essai4
+```
+
+Contrôle du retour à l'identique (les fichiers `.bin` et leurs empreintes doivent être égaux,
+seule la date de `index.json` change) :
+
+```bash
+cd $S && A=$(ls -d *_avant-essai4 | tail -1) && B=$(ls -d *_apres-essai4 | tail -1) \
+  && (cd $A && sha256sum *.bin) > /tmp/a.sha && (cd $B && sha256sum *.bin) > /tmp/b.sha \
+  && diff /tmp/a.sha /tmp/b.sha && echo "IDENTIQUE"
+```
+
+Arrêt au premier résultat inattendu (statut non nul, relecture différente, `lister` incohérent) ;
+envoyer toute la sortie au coordinateur. Retour arrière manuel si un fichier d'essai reste :
+`effacer 2 --ecrire` (si le profil 1 est actif) ou, pour un fichier orphelin, ordre explicite du
+coordinateur (RemoveFile n'est pas exposé seul en ligne de commande).

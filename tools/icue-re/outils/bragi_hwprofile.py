@@ -7,14 +7,20 @@ Sous-commandes :
   sauvegarder DOSSIER         copie brute de tous les fichiers des profils + index JSON
   modifier N [options]        modifie DPI, couleurs, paliers actifs, nom, hauteur, angle
   restaurer DOSSIER           réécrit le contenu sauvegardé dans les MÊMES fichiers existants
+  creer N --depuis M [--nom]  copie le profil M dans l'emplacement vide N
+  effacer N                   efface le profil N (jamais le profil actif, jamais le dernier)
+  activer N                   rend le profil N actif (propriété 0x6e = N-1)
 
 Sécurité :
   - simulation par défaut : rien n'est écrit sans --ecrire ;
   - avec --ecrire : sauvegarde complète automatique d'abord, relecture et comparaison après ;
   - commandes et fichiers critiques refusés (firmware, appairage, clé, ResetDefault…) ;
+  - CreateFile [0b lo hi] / RemoveFile [0c lo hi] (format établi par l'essai 3b du 2026-12-08)
+    seulement dans la plage libre 0x6d60-0x7fff, et seulement par creer/effacer ;
+  - ProfilesList (0x0f) écrite seulement par creer/effacer, après validation de son contenu ;
+  - copie par remappage STRUCTUREL des références (jamais de remplacement aveugle d'octets) :
+    une couche de format inconnu fait refuser la copie ;
   - la souris est remise dans son mode d'origine (matériel) même en cas d'erreur.
-Création et effacement d'un profil (CreateFile 0x0b / RemoveFile 0x0c) : non pris en charge tant
-que le format de ces commandes n'est pas établi (voir bragi_essais_fichiers.py).
 """
 from __future__ import annotations
 
@@ -33,10 +39,15 @@ from pathlib import Path
 CMD_SET, CMD_GET, CMD_CLOSE, CMD_WRITE_BEGIN, CMD_WRITE, CMD_READ, CMD_PROBE, CMD_OPEN = (
     0x01, 0x02, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0D)
 CMD_AUTORISEES = {CMD_SET, CMD_GET, CMD_CLOSE, CMD_WRITE_BEGIN, CMD_WRITE, CMD_READ, CMD_PROBE, CMD_OPEN}
+# Création / suppression de fichier : jamais par _cmd(), seulement par creer_fichier()/supprimer_fichier()
+CMD_CREATE_FILE, CMD_REMOVE_FILE = 0x0B, 0x0C
 PROP_MODE, MODE_MATERIEL, MODE_LOGICIEL = 0x03, 1, 2
 PROP_PROFIL_ACTIF, PROP_STOCKAGE_TOTAL, PROP_STOCKAGE_LIBRE = 0x6E, 0x3D, 0x3E
+NB_EMPLACEMENTS = 5
 # Seules propriétés que l'outil a le droit de modifier par SET
-PROPS_SET_AUTORISEES = {PROP_MODE: {MODE_MATERIEL, MODE_LOGICIEL}}
+PROPS_SET_AUTORISEES = {PROP_MODE: {MODE_MATERIEL, MODE_LOGICIEL},
+                        PROP_PROFIL_ACTIF: set(range(NB_EMPLACEMENTS))}
+OCTETS_PAR_FICHIER_CREE = 16  # réservés par CreateFile (essai 3b : 2 005 551 → 2 005 535)
 
 FICHIER_LISTE_PROFILS, FICHIER_LISTE_FICHIERS = 0x0F, 0x11
 FICHIERS_LIBRES = range(0x6D60, 0x8000)
@@ -48,6 +59,9 @@ STATUTS = {0: "Success", 1: "InvalidArgument", 2: "InsufficientBufferSize", 3: "
            7: "HardwareError", 8: "InvalidOperation", 9: "InvalidFirmwareFile"}
 
 TYPE_RACINE, TYPE_PROPRIETES, TYPE_LISTE_PROFILS = 0xF11E, 0xD43D, 0x0013
+# Autres couches d'un profil (u16 petit-boutiste : octets « 3d ac », « 6e 07 »…)
+TYPE_AFFECTATION, TYPE_ACTION, TYPE_INDICATEURS, TYPE_ECLAIRAGES = 0xAC3D, 0x076E, 0x0BAF, 0x6C69
+ENTETE_BLOB_CONTENEUR, ENTETE_BLOB = b"\x0b\xb1\x01", b"\x0b\xb1\x02"
 
 # Propriétés d'un profil (PropertyId Bragi)
 P_ANGLE_ACTIF, P_ANGLE, P_HAUTEUR, P_COULEUR_INDICATEUR = 0x07, 0x08, 0x06, 0x49
@@ -149,9 +163,38 @@ class Bragi:
             self._fermer()
 
     def ecrire_fichier(self, fid: int, data: bytes, fichiers_autorises: set[int]) -> None:
-        """Réécrit entièrement un fichier EXISTANT. Refuse tout fichier hors de la liste autorisée."""
-        if fid in FICHIERS_INTERDITS or fid not in fichiers_autorises:
+        """Réécrit entièrement un fichier EXISTANT de la plage libre, présent dans la liste autorisée."""
+        if fid in FICHIERS_INTERDITS or fid not in FICHIERS_LIBRES or fid not in fichiers_autorises:
             raise ErreurBragi(f"écriture du fichier {fid:#06x} refusée par l'outil")
+        self._ecrire(fid, data)
+
+    def ecrire_liste_profils(self, data: bytes, occupes: set[int]) -> None:
+        """Seule écriture permise de ProfilesList (0x0f) : format validé avant tout envoi."""
+        liste = lire_liste_profils(data)
+        if len(liste) != NB_EMPLACEMENTS or len(data) != 4 + 2 * NB_EMPLACEMENTS:
+            raise ErreurBragi(f"ProfilesList : {len(liste)} emplacements / {len(data)} octets, refusée")
+        for rid in liste:
+            if rid and (rid not in FICHIERS_LIBRES or rid not in occupes):
+                raise ErreurBragi(f"ProfilesList : racine {rid:#06x} absente de FileListing, refusée")
+        if not any(liste):
+            raise ErreurBragi("ProfilesList : aucun profil restant, refusée")
+        self._ecrire(FICHIER_LISTE_PROFILS, data)
+
+    def creer_fichier(self, fid: int) -> None:
+        """CreateFile [0b lo hi] (essai 3b). La souris n'accepte que max(FileListing)+1."""
+        self._cmd_fichier(CMD_CREATE_FILE, fid, "CreateFile")
+
+    def supprimer_fichier(self, fid: int) -> None:
+        """RemoveFile [0c lo hi] (essai 3b)."""
+        self._cmd_fichier(CMD_REMOVE_FILE, fid, "RemoveFile")
+
+    def _cmd_fichier(self, cmd: int, fid: int, nom: str) -> None:
+        if fid not in FICHIERS_LIBRES or fid in FICHIERS_INTERDITS:
+            raise ErreurBragi(f"{nom} {fid:#06x} refusé : hors de la plage libre 0x6d60-0x7fff")
+        rep = self.t.echanger(bytes([self.cible, cmd, fid & 0xFF, fid >> 8]))
+        self._verifier(rep, f"{nom} {fid:#06x}")
+
+    def _ecrire(self, fid: int, data: bytes) -> None:
         if not data or len(data) > 64 * 1024:
             raise ErreurBragi(f"taille d'écriture invalide ({len(data)}) pour {fid:#06x}")
         self._ouvrir(fid)
@@ -303,6 +346,208 @@ def charger_profils(lire, avec_contenu: bool = True) -> tuple[list[int], list[in
             a_voir.extend(references_internes(contenus[f], set(occupes)) - vus)
         profils.append(Profil(i, rid, Racine.lire(contenus[rid]), {f: contenus[f] for f in sorted(vus)}))
     return liste, occupes, profils
+
+
+# --- Structure des couches (remappage structurel) ----------------------------------------------
+def _u16_partout(data: bytes) -> set[int]:
+    return {data[i] | data[i + 1] << 8 for i in range(len(data) - 1)}
+
+
+def champs_references(fid: int, data: bytes, occupes: set[int]) -> list[int]:
+    """Offsets des champs « référence de fichier » d'une couche, selon son format connu.
+
+    Couche de format inconnu, ou feuille dont un u16 ressemble à un fichier occupé (référence
+    possible mais non comprise) → ErreurBragi : on refuse plutôt que de deviner.
+    """
+    if len(data) < 4:
+        raise ErreurBragi(f"fichier {fid:#06x} : trop court ({len(data)} octets)")
+    typ = struct.unpack_from("<H", data, 0)[0]
+    if typ == TYPE_RACINE:
+        Racine.lire(data)
+        return [6 + 2 * i for i in range(12) if struct.unpack_from("<H", data, 6 + 2 * i)[0]]
+    if typ == TYPE_AFFECTATION:
+        # en-tête 4 octets (type + 00 00), puis entrées de 8 octets : u16, u16, u16 fichier, u16
+        if data[2:4] != b"\x00\x00" or (len(data) - 4) % 8:
+            raise ErreurBragi(f"table d'affectation {fid:#06x} : format inconnu ({len(data)} octets)")
+        return [4 + 8 * i + 4 for i in range((len(data) - 4) // 8)]
+    if data[:3] == ENTETE_BLOB_CONTENEUR:
+        if len(data) != 22:
+            raise ErreurBragi(f"conteneur de blob {fid:#06x} : format inconnu ({len(data)} octets)")
+        return [9]
+    if data[:3] == ENTETE_BLOB:
+        return []  # feuille : XML cereal zlib propre à iCUE, copié tel quel, jamais lu comme références
+    if typ == TYPE_PROPRIETES:
+        Proprietes.lire(data)  # format entièrement décodé : u16 id + u32 valeur, aucune référence
+        return []
+    if typ == TYPE_ACTION and len(data) != 10:
+        raise ErreurBragi(f"action {fid:#06x} : format inconnu ({len(data)} octets, seul 10 est connu)")
+    if typ == TYPE_ECLAIRAGES and data != b"\x69\x6c\x00\x00":
+        raise ErreurBragi(f"liste d'éclairages {fid:#06x} non vide : format inconnu")
+    if typ not in (TYPE_ACTION, TYPE_INDICATEURS, TYPE_ECLAIRAGES):
+        raise ErreurBragi(f"fichier {fid:#06x} : couche de type {typ:#06x} inconnue")
+    suspects = _u16_partout(data[2:]) & occupes
+    if suspects:
+        raise ErreurBragi(f"fichier {fid:#06x} (type {typ:#06x}) : contient peut-être une référence vers "
+                          + ", ".join(f"{s:#06x}" for s in sorted(suspects)) + " (format non compris)")
+    return []
+
+
+def fermeture_structurelle(racine: int, contenus: dict[int, bytes], occupes: set[int]) -> dict[int, list[int]]:
+    """{fichier: offsets de ses références} pour tout le profil, en suivant les seuls champs connus."""
+    vus: dict[int, list[int]] = {}
+    a_voir = [racine]
+    while a_voir:
+        f = a_voir.pop()
+        if f in vus:
+            continue
+        if f not in occupes or f not in contenus or f not in FICHIERS_LIBRES:
+            raise ErreurBragi(f"référence vers {f:#06x}, absent de FileListing ou hors plage libre")
+        offs = champs_references(f, contenus[f], occupes)
+        vus[f] = offs
+        a_voir.extend(struct.unpack_from("<H", contenus[f], o)[0] for o in offs)
+    return vus
+
+
+@dataclass
+class PlanCopie:
+    source: int                      # emplacement source
+    cible: int                       # emplacement cible
+    correspondance: dict[int, int]   # ancien fichier -> nouveau fichier, dans l'ordre de création
+    contenus: dict[int, bytes]       # nouveau fichier -> contenu remappé
+    liste_avant: bytes
+    liste_apres: bytes
+
+
+def planifier_copie(liste_brut: bytes, occupes: list[int], contenus: dict[int, bytes],
+                    cible: int, source: int, nom: str | None, libre: int | None = None) -> PlanCopie:
+    liste = lire_liste_profils(liste_brut)
+    if not 1 <= cible <= len(liste) or not 1 <= source <= len(liste):
+        raise ErreurBragi(f"emplacements 1 à {len(liste)}")
+    if liste[cible - 1]:
+        raise ErreurBragi(f"emplacement {cible} occupé : l'effacer d'abord")
+    if not liste[source - 1]:
+        raise ErreurBragi(f"emplacement source {source} vide")
+    occ = set(occupes)
+    structure = fermeture_structurelle(liste[source - 1], contenus, occ)
+    suivant = max(occupes) + 1 if occupes else FICHIERS_LIBRES.start
+    anciens = sorted(structure)
+    if suivant + len(anciens) - 1 not in FICHIERS_LIBRES:
+        raise ErreurBragi("plus d'identifiant libre dans 0x6d60-0x7fff")
+    corr = {old: suivant + i for i, old in enumerate(anciens)}
+    besoin = sum(len(contenus[f]) + OCTETS_PAR_FICHIER_CREE for f in anciens)
+    if libre is not None and besoin * 2 > libre:
+        raise ErreurBragi(f"stockage insuffisant ({libre} octets libres, {besoin} nécessaires, marge ×2)")
+    nouveaux = {}
+    for old in anciens:
+        d = bytearray(contenus[old])
+        for o in structure[old]:
+            struct.pack_into("<H", d, o, corr[struct.unpack_from("<H", d, o)[0]])
+        nouveaux[corr[old]] = bytes(d)
+    racine_neuve = corr[liste[source - 1]]
+    r = Racine.lire(nouveaux[racine_neuve])
+    r.nom = nom if nom is not None else f"HW Profile {cible}"
+    nouveaux[racine_neuve] = r.ecrire()
+    if r.refs != Racine.lire(nouveaux[racine_neuve]).refs:
+        raise ErreurBragi("racine : références altérées par le changement de nom")
+    liste[cible - 1] = racine_neuve
+    apres = liste_brut[:4] + struct.pack(f"<{len(liste)}H", *liste)
+    return PlanCopie(source, cible, corr, nouveaux, liste_brut, apres)
+
+
+def executer_copie(b: Bragi, plan: PlanCopie) -> None:
+    """Crée les fichiers un par un, les écrit, relit, puis écrit ProfilesList en dernier.
+
+    Erreur à mi-chemin : ProfilesList rétablie si elle a été touchée, puis RemoveFile des fichiers
+    créés dans l'ordre inverse.
+    """
+    crees: list[int] = []
+    liste_touchee = False
+    try:
+        for nouveau in plan.correspondance.values():
+            occ = lire_liste_fichiers(b.lire_fichier(FICHIER_LISTE_FICHIERS))
+            attendu = max(occ) + 1 if occ else FICHIERS_LIBRES.start
+            if nouveau != attendu:
+                raise ErreurBragi(f"identifiant suivant {attendu:#06x}, prévu {nouveau:#06x} : FileListing a changé")
+            b.creer_fichier(nouveau)
+            crees.append(nouveau)
+            print(f"  créé {nouveau:#06x}")
+        for fid, data in plan.contenus.items():
+            b.ecrire_fichier(fid, data, set(crees))
+            if b.lire_fichier(fid) != data:
+                raise ErreurBragi(f"relecture différente pour {fid:#06x}")
+            print(f"  {fid:#06x} : {len(data)} octets écrits et relus à l'identique")
+        occupes = set(lire_liste_fichiers(b.lire_fichier(FICHIER_LISTE_FICHIERS)))
+        if b.lire_fichier(FICHIER_LISTE_PROFILS) != plan.liste_avant:
+            raise ErreurBragi("ProfilesList a changé pendant l'opération")
+        liste_touchee = True
+        b.ecrire_liste_profils(plan.liste_apres, occupes)
+        if b.lire_fichier(FICHIER_LISTE_PROFILS) != plan.liste_apres:
+            raise ErreurBragi("relecture de ProfilesList différente")
+        print(f"  ProfilesList : {plan.liste_apres.hex(' ')}")
+    except Exception:
+        print("ERREUR : retour arrière", file=sys.stderr)
+        if liste_touchee:
+            try:
+                b._ecrire(FICHIER_LISTE_PROFILS, plan.liste_avant)
+                print("  ProfilesList rétablie", file=sys.stderr)
+            except Exception as e:  # noqa: BLE001 — on continue le nettoyage
+                print(f"  ÉCHEC du rétablissement de ProfilesList : {e}", file=sys.stderr)
+        for fid in reversed(crees):
+            try:
+                b.supprimer_fichier(fid)
+                print(f"  supprimé {fid:#06x}", file=sys.stderr)
+            except Exception as e:  # noqa: BLE001
+                print(f"  ÉCHEC de la suppression de {fid:#06x} : {e}", file=sys.stderr)
+        raise
+
+
+@dataclass
+class PlanEffacement:
+    emplacement: int
+    liste_avant: bytes
+    liste_apres: bytes
+    a_supprimer: list[int]           # ordre décroissant
+    partages: list[int]              # fichiers gardés car utilisés par un autre profil
+
+
+def planifier_effacement(liste_brut: bytes, occupes: list[int], contenus: dict[int, bytes],
+                         n: int, actif_index: int) -> PlanEffacement:
+    liste = lire_liste_profils(liste_brut)
+    if not 1 <= n <= len(liste):
+        raise ErreurBragi(f"emplacements 1 à {len(liste)}")
+    if not liste[n - 1]:
+        raise ErreurBragi(f"emplacement {n} déjà vide")
+    if n == actif_index + 1:
+        raise ErreurBragi(f"emplacement {n} = profil actif : activer un autre profil d'abord")
+    if sum(1 for r in liste if r) <= 1:
+        raise ErreurBragi("c'est le seul profil : effacement refusé")
+    occ = set(occupes)
+    les_siens = set(fermeture_structurelle(liste[n - 1], contenus, occ))
+    autres = set()
+    for i, rid in enumerate(liste, 1):
+        if rid and i != n:
+            autres |= set(fermeture_structurelle(rid, contenus, occ))
+    apres = list(liste)
+    apres[n - 1] = 0
+    return PlanEffacement(n, liste_brut, liste_brut[:4] + struct.pack(f"<{len(apres)}H", *apres),
+                          sorted(les_siens - autres, reverse=True), sorted(les_siens & autres))
+
+
+def executer_effacement(b: Bragi, plan: PlanEffacement) -> None:
+    """ProfilesList d'abord (emplacement à 0), puis RemoveFile des fichiers du profil."""
+    if b.lire_fichier(FICHIER_LISTE_PROFILS) != plan.liste_avant:
+        raise ErreurBragi("ProfilesList a changé depuis la lecture")
+    occupes = set(lire_liste_fichiers(b.lire_fichier(FICHIER_LISTE_FICHIERS)))
+    b.ecrire_liste_profils(plan.liste_apres, occupes)
+    if b.lire_fichier(FICHIER_LISTE_PROFILS) != plan.liste_apres:
+        raise ErreurBragi("relecture de ProfilesList différente : arrêt avant toute suppression")
+    print(f"  ProfilesList : {plan.liste_apres.hex(' ')}")
+    for fid in plan.a_supprimer:
+        b.supprimer_fichier(fid)
+        print(f"  supprimé {fid:#06x}")
+    reste = set(lire_liste_fichiers(b.lire_fichier(FICHIER_LISTE_FICHIERS))) & set(plan.a_supprimer)
+    if reste:
+        raise ErreurBragi("fichiers encore présents dans FileListing : " + ", ".join(f"{f:#06x}" for f in sorted(reste)))
 
 
 # --- Sauvegarde --------------------------------------------------------------------------------
@@ -464,7 +709,7 @@ def cmd_modifier(a):
             _l, _o, profils = charger_profils(b.lire_fichier)
             p = next((x for x in profils if x.emplacement == a.n), None)
             if p is None:
-                raise ErreurBragi(f"emplacement {a.n} vide (la création n'est pas encore prise en charge)")
+                raise ErreurBragi(f"emplacement {a.n} vide (utiliser : creer {a.n} --depuis M)")
             avant = decrire_profil(p, False)
             ecritures = appliquer_modifications(p, a)
             if not ecritures:
@@ -509,6 +754,83 @@ def cmd_restaurer(a):
         t.fermer()
 
 
+def _lire_tout(b: Bragi) -> tuple[bytes, list[int], dict[int, bytes]]:
+    liste = b.lire_fichier(FICHIER_LISTE_PROFILS)
+    occupes = lire_liste_fichiers(b.lire_fichier(FICHIER_LISTE_FICHIERS))
+    return liste, occupes, {f: b.lire_fichier(f) for f in occupes}
+
+
+def _horo() -> str:
+    return _dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+
+def cmd_creer(a):
+    t, b = ouvrir(a)
+    try:
+        libre = b.lire_propriete(PROP_STOCKAGE_LIBRE)
+        with ModeLogiciel(b):
+            liste, occupes, contenus = _lire_tout(b)
+            plan = planifier_copie(liste, occupes, contenus, a.n, a.depuis, a.nom, libre)
+            print(f"Copie du profil {a.depuis} vers l'emplacement {a.n} ({len(plan.correspondance)} fichiers) :")
+            for old, new in plan.correspondance.items():
+                print(f"  {old:#06x} → {new:#06x} : {plan.contenus[new].hex(' ') if len(plan.contenus[new]) <= 64 else f'{len(plan.contenus[new])} octets'}")
+            print(f"  ProfilesList : {plan.liste_avant.hex(' ')} → {plan.liste_apres.hex(' ')}")
+            if not a.ecrire:
+                print("SIMULATION : rien n'a été écrit (ajouter --ecrire pour appliquer)")
+                return
+            d = sauvegarder(b.lire_fichier, Path(a.sauvegardes) / f"{_horo()}_avant-creation-profil-{a.n}",
+                            {"raison": "sauvegarde automatique avant création"})
+            print(f"sauvegarde automatique : {d}")
+            executer_copie(b, plan)
+        print(f"profil {a.n} créé")
+    finally:
+        t.fermer()
+
+
+def cmd_effacer(a):
+    t, b = ouvrir(a)
+    try:
+        actif = b.lire_propriete(PROP_PROFIL_ACTIF)
+        with ModeLogiciel(b):
+            liste, occupes, contenus = _lire_tout(b)
+            plan = planifier_effacement(liste, occupes, contenus, a.n, actif)
+            print(f"Effacement du profil {a.n} : ProfilesList {plan.liste_avant.hex(' ')} → {plan.liste_apres.hex(' ')}")
+            print("  fichiers à supprimer : " + ", ".join(f"{f:#06x}" for f in plan.a_supprimer))
+            if plan.partages:
+                print("  fichiers gardés (partagés) : " + ", ".join(f"{f:#06x}" for f in plan.partages))
+            if not a.ecrire:
+                print("SIMULATION : rien n'a été écrit (ajouter --ecrire pour appliquer)")
+                return
+            d = sauvegarder(b.lire_fichier, Path(a.sauvegardes) / f"{_horo()}_avant-effacement-profil-{a.n}",
+                            {"raison": "sauvegarde automatique avant effacement"})
+            print(f"sauvegarde automatique : {d}")
+            executer_effacement(b, plan)
+        print(f"profil {a.n} effacé")
+    finally:
+        t.fermer()
+
+
+def cmd_activer(a):
+    t, b = ouvrir(a)
+    try:
+        actif = b.lire_propriete(PROP_PROFIL_ACTIF)
+        with ModeLogiciel(b):
+            liste = lire_liste_profils(b.lire_fichier(FICHIER_LISTE_PROFILS))
+        if not 1 <= a.n <= len(liste) or not liste[a.n - 1]:
+            raise ErreurBragi(f"emplacement {a.n} vide ou inexistant")
+        print(f"profil actif : emplacement {actif + 1} → {a.n}")
+        if not a.ecrire:
+            print("SIMULATION : rien n'a été écrit (ajouter --ecrire pour appliquer)")
+            return
+        b.regler_propriete(PROP_PROFIL_ACTIF, a.n - 1)
+        relu = b.lire_propriete(PROP_PROFIL_ACTIF)
+        if relu != a.n - 1:
+            raise ErreurBragi(f"profil actif relu : index {relu}, attendu {a.n - 1}")
+        print(f"profil {a.n} actif (index {relu} relu)")
+    finally:
+        t.fermer()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--peripherique", default="/dev/hidraw3", help="interface Bragi (page 0xFF42 usage 1)")
@@ -530,6 +852,14 @@ def main(argv=None):
     s.set_defaults(f=cmd_modifier)
     s = sp.add_parser("restaurer"); s.add_argument("dossier")
     s.add_argument("--ecrire", action="store_true"); s.set_defaults(f=cmd_restaurer)
+    s = sp.add_parser("creer"); s.add_argument("n", type=int)
+    s.add_argument("--depuis", type=int, required=True, help="emplacement du profil à copier")
+    s.add_argument("--nom", help="nom du nouveau profil (défaut : HW Profile N)")
+    s.add_argument("--ecrire", action="store_true"); s.set_defaults(f=cmd_creer)
+    s = sp.add_parser("effacer"); s.add_argument("n", type=int)
+    s.add_argument("--ecrire", action="store_true"); s.set_defaults(f=cmd_effacer)
+    s = sp.add_parser("activer"); s.add_argument("n", type=int)
+    s.add_argument("--ecrire", action="store_true"); s.set_defaults(f=cmd_activer)
     a = ap.parse_args(argv)
     try:
         a.f(a)
