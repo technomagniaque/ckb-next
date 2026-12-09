@@ -1308,10 +1308,9 @@ void corsair_bragi_mousecopy(usbdevice* kb, usbinput* input, const unsigned char
             lut = harpoon_wl_lut;
         else if(kb->vendor == V_CORSAIR && kb->product == P_M55_RGB_PRO)
             lut = m55_wl_lut;
-    } else if (kb->vendor == V_CORSAIR && (kb->product == P_SCIMITAR_ELITE_BRAGI)) {
+    } else if (kb->vendor == V_CORSAIR && (kb->product == P_SCIMITAR_ELITE_BRAGI || kb->product == P_SCIMITAR_ELITE_WL_SE)) {
         buttons = BRAGI_THREE_BYTE_MOUSE_BUTTONS;
-        if(kb->vendor == V_CORSAIR && kb->product == P_SCIMITAR_ELITE_BRAGI)
-            lut = scimitar_bragi_lut;
+        lut = scimitar_bragi_lut; // à vérifier sur la version sans fil SE
     }
 
     for(int bit = 0; bit < buttons; bit++){
