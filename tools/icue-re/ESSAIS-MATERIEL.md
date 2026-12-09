@@ -71,3 +71,23 @@ mauvaise interprétation des octets ne vise jamais un fichier système. Codes de
 5 = fichier créé mais suppression non confirmée (le fichier d'essai reste, sans effet sur le
 profil) ; 1, 2, 3 = arrêt de sécurité. **Envoyer le fichier journal `.json` à Claude dans tous les
 cas.** Ne jamais essayer d'autre format de suppression sans accord.
+
+## Essai 3b — nouvelles hypothèses pour CreateFile (après l'essai 3 du 2026-12-08)
+
+Résultat de l'essai 3 : `[0b 7f 7f]` et `[0b 01 7f 7f]` → statut 1 (`InvalidArgument`) : la
+commande existe (sinon statut 4) mais les arguments ne conviennent pas. Rien n'a été créé ; état intact.
+Hypothèses essayées dans l'ordre par la même commande (le script s'arrête au premier succès) :
+
+- C `[0b 69 6d]` : identifiant libre **suivant** (0x6d69, après 0x6d68) ;
+- D `[0b 69 6d 0e 00 00 00]` : identifiant suivant **+ taille sur 32 bits** (14 octets) ;
+- E `[0b 7f 7f 0e 00 00 00]` : 0x7f7f + taille.
+
+Toute autre lecture de ces octets vise un handle invalide (0x69, 0x7f) ou un fichier libre inutilisé.
+En cas de succès : écriture/relecture de 14 octets, suppression `[0c lo hi]`, contrôle du retour à
+l'identique. Mêmes codes de sortie ; envoyer le journal `.json` à Claude.
+
+```bash
+cd ~/Projets/ckb-next && git pull && cd tools/icue-re/outils && python3 -m unittest test_bragi_hwprofile
+python3 bragi_essais_fichiers.py --peripherique $H --journal ~/Projets/icue-re/sauvegardes/$(date +%F_%H-%M-%S)_essai3b.json
+echo "code de sortie : $?"
+```

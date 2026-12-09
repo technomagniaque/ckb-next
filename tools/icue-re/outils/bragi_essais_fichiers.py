@@ -5,10 +5,9 @@ Le format de ces commandes n'a pas pu être établi par l'analyse statique d'iCU
 détermine sur la souris avec des identifiants choisis pour que TOUTE interprétation des octets
 désigne un fichier inexistant de la zone libre ou hors table (jamais un fichier système) :
 
-  Création, hypothèse A : [0x0b, 0x7f, 0x7f]        → fichier 0x7f7f (zone libre, inutilisé)
-     si l'appareil attend [handle, FileId] : handle 0x7f invalide, ou FileId 0x007f (hors table)
-  Création, hypothèse B : [0x0b, 0x01, 0x7f, 0x7f]  → handle 1, fichier 0x7f7f
-     si l'appareil attend [FileId] : 0x7f01 (zone libre, inutilisé)
+  Essai 3 (2026-12-08) : [0b 7f 7f] et [0b 01 7f 7f] → statut 1 (InvalidArgument), rien créé.
+  Essai 3b : C [0b 69 6d] (identifiant libre suivant), D [0b 69 6d + taille u32],
+             E [0b 7f 7f + taille u32] ; toute autre lecture vise un handle invalide (0x69, 0x7f).
   Suppression, hypothèse A : [0x0c, 0x7f, 0x7f]     → fichier 0x7f7f
      si l'appareil attend un seul octet : 0x7f (handle ou identifiant inexistant)
 
@@ -31,6 +30,16 @@ import bragi_hwprofile as bh  # noqa: E402
 
 ESSAI = 0x7F7F
 SECOURS = 0x7F01
+SUIVANT = 0x6D69  # identifiant libre suivant le dernier occupé (0x6d68)
+TAILLE = 14       # taille du contenu d'essai (b"essai-ckb-next")
+
+# (nom, octets après 0x0b, fichier attendu) — essai 3 (2026-12-08) : A [7f 7f] et B [01 7f 7f] → statut 1.
+# Chaque interprétation alternative vise un handle invalide (0x69, 0x7f) ou un fichier libre inutilisé.
+HYPOTHESES = [
+    ("C (identifiant suivant)", (SUIVANT & 0xFF, SUIVANT >> 8), SUIVANT),
+    ("D (identifiant suivant + taille u32)", (SUIVANT & 0xFF, SUIVANT >> 8, TAILLE, 0, 0, 0), SUIVANT),
+    ("E (0x7f7f + taille u32)", (ESSAI & 0xFF, ESSAI >> 8, TAILLE, 0, 0, 0), ESSAI),
+]
 
 
 class Journal:
@@ -47,7 +56,7 @@ class Journal:
 
 def brut(b: bh.Bragi, cmd: int, *octets: int) -> bytes:
     """Envoi direct réservé à cet essai (CreateFile/RemoveFile ne sont pas dans l'outil principal)."""
-    assert cmd in (0x0B, 0x0C) and len(octets) <= 3
+    assert cmd in (0x0B, 0x0C) and len(octets) <= 7
     return b.t.echanger(bytes([b.cible, cmd, *octets]))
 
 
@@ -78,27 +87,22 @@ def executer(b: bh.Bragi, j: Journal, sauvegardes: Path) -> int:
             j("sauvegarde préalable", dossier=str(d))
             avant = etat(b)
             j("état initial", **avant)
-            if f"{ESSAI:#06x}" in avant["liste_fichiers"] or f"{SECOURS:#06x}" in avant["liste_fichiers"]:
+            if any(f"{x:#06x}" in avant["liste_fichiers"] for x in (ESSAI, SECOURS, SUIVANT)):
                 j("ARRÊT : un identifiant d'essai existe déjà"); return 2
 
-            r = brut(b, 0x0B, ESSAI & 0xFF, ESSAI >> 8)
-            apres = etat(b)
-            j("CreateFile hypothèse A [0b 7f 7f]", reponse=r[:12].hex(), statut=r[2], **apres)
-            cree = None
-            if r[2] == 0 and f"{ESSAI:#06x}" in apres["liste_fichiers"]:
-                cree, forme = ESSAI, "A"
-            elif apres["liste_fichiers"] != avant["liste_fichiers"]:
-                j("ARRÊT : FileListing a changé de façon inattendue — ne rien supprimer, analyser"); return 3
-            else:
-                r = brut(b, 0x0B, 0x01, ESSAI & 0xFF, ESSAI >> 8)
+            cree, forme = None, None
+            for nom, octets, cible_attendue in HYPOTHESES:
+                r = brut(b, 0x0B, *octets)
                 apres = etat(b)
-                j("CreateFile hypothèse B [0b 01 7f 7f]", reponse=r[:12].hex(), statut=r[2], **apres)
-                if r[2] == 0 and f"{ESSAI:#06x}" in apres["liste_fichiers"]:
-                    cree, forme = ESSAI, "B"
-                elif r[2] == 0 and f"{SECOURS:#06x}" in apres["liste_fichiers"]:
-                    cree, forme = SECOURS, "A (lecture [FileId] de B)"
-                elif apres["liste_fichiers"] != avant["liste_fichiers"]:
-                    j("ARRÊT : FileListing a changé de façon inattendue — analyser"); return 3
+                j(f"CreateFile hypothèse {nom} [0b {' '.join(f'{x:02x}' for x in octets)}]",
+                  reponse=r[:12].hex(), statut=r[2], **apres)
+                if apres["liste_fichiers"] != avant["liste_fichiers"]:
+                    nouveaux = set(apres["liste_fichiers"]) - set(avant["liste_fichiers"])
+                    if r[2] == 0 and nouveaux == {f"{cible_attendue:#06x}"}:
+                        cree, forme = cible_attendue, nom
+                        break
+                    j("ARRÊT : FileListing a changé de façon inattendue — ne rien supprimer, analyser",
+                      nouveaux=sorted(nouveaux)); return 3
             if b.lire_propriete(bh.PROP_MODE) != bh.MODE_LOGICIEL:
                 j("note : mode modifié pendant l'essai")
             if cree is None:

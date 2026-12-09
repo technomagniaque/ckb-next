@@ -18,7 +18,7 @@ import bragi_hwprofile as bh  # noqa: E402
 
 SAUVEGARDE = Path(os.environ.get(
     "BRAGI_SAUVEGARDE",
-    str(Path.home() / "apart-lab/materiel/corsair-scimitar-elite-se/sauvegardes/2026-12-08-premiere-lecture")))
+    str(Path(__file__).resolve().parent / "donnees-test")))
 
 
 def charger_reference() -> dict[int, bytes]:
@@ -217,8 +217,10 @@ class FausseSourisFichiers(FausseSouris):
         if p[1] in (0x0B, 0x0C):
             self.journal.append(p[:16])
             fid = p[2] | p[3] << 8
+            taille = struct.unpack_from("<I", p, 4)[0]
             occ = bh.lire_liste_fichiers(self.fichiers[0x11])
-            if p[1] == 0x0B and fid in bh.FICHIERS_LIBRES and fid not in occ:
+            # modèle de l'hypothèse D : identifiant libre suivant + taille non nulle
+            if p[1] == 0x0B and fid == max(occ) + 1 and taille > 0:
                 occ.append(fid); self.fichiers[fid] = b""
             elif p[1] == 0x0C and fid in occ:
                 occ.remove(fid); self.fichiers.pop(fid)
@@ -231,7 +233,7 @@ class FausseSourisFichiers(FausseSouris):
 
 @unittest.skipUnless(SAUVEGARDE.is_dir(), "sauvegarde de référence absente")
 class TestEssaiFichiers(unittest.TestCase):
-    def test_essai_complet_hypothese_a(self):
+    def test_essai_complet_hypothese_d(self):
         import bragi_essais_fichiers as be
         souris = FausseSourisFichiers(charger_reference())
         avant = dict(souris.fichiers)
@@ -240,9 +242,11 @@ class TestEssaiFichiers(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(souris.mode, 1)
         self.assertEqual(souris.fichiers[0x11], avant[0x11])
-        self.assertNotIn(0x7F7F, souris.fichiers)
-        cmds = [bytes(x[:4]) for x in souris.journal if x[1] in (0x0B, 0x0C)]
-        self.assertEqual(cmds, [bytes([0x09, 0x0B, 0x7F, 0x7F]), bytes([0x09, 0x0C, 0x7F, 0x7F])])
+        self.assertNotIn(0x6D69, souris.fichiers)
+        cmds = [bytes(x[:8]) for x in souris.journal if x[1] in (0x0B, 0x0C)]
+        self.assertEqual(cmds, [bytes([0x09, 0x0B, 0x69, 0x6D, 0, 0, 0, 0]),
+                                bytes([0x09, 0x0B, 0x69, 0x6D, 14, 0, 0, 0]),
+                                bytes([0x09, 0x0C, 0x69, 0x6D, 0, 0, 0, 0])])
 
     def test_essai_sans_creation(self):
         import bragi_essais_fichiers as be
