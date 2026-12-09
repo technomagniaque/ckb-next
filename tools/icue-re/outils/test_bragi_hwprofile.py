@@ -300,6 +300,8 @@ class FausseSourisProfils(FausseSouris):
             return rep(0)
         if cmd == 0x01 and p[2] == 0x6E:
             self.journal.append(p[:16])
+            if self.mode != 2:  # essai 4 : InvalidState en mode matériel
+                return rep(3)
             self.props[0x6E] = p[4]
             return rep(0)
         if cmd == 0x06 and p[2] in self.ouvert and self.ouvert[p[2]][0] in self.echecs_ecriture:
@@ -411,12 +413,11 @@ class TestProfilsCreerEffacerActiver(unittest.TestCase):
         ouvertures = [x[3] | x[4] << 8 for x in journal_copie if x[1] == 0x0D]
         self.assertEqual(ouvertures[-2:], [0x0F, 0x0F])  # écriture puis relecture de ProfilesList
         # activer 2 puis 1
-        self.b.regler_propriete(bh.PROP_PROFIL_ACTIF, 1)
-        self.assertEqual(self.b.lire_propriete(bh.PROP_PROFIL_ACTIF), 1)
+        self.assertEqual(bh.activer_profil(self.b, 2), (1, 1))  # (mode relu, index relu)
         with bh.ModeLogiciel(self.b), self.assertRaises(bh.ErreurBragi):
             l2, o2, c2 = self._lire()
             bh.planifier_effacement(l2, o2, c2, 2, 1)  # profil actif : refusé
-        self.b.regler_propriete(bh.PROP_PROFIL_ACTIF, 0)
+        self.assertEqual(bh.activer_profil(self.b, 1), (1, 0))
         # effacer 2
         with bh.ModeLogiciel(self.b):
             l2, o2, c2 = self._lire()
@@ -504,3 +505,36 @@ class TestProfilsCreerEffacerActiver(unittest.TestCase):
         self.assertEqual(self.souris.props[0x6E], 0)
         self.assertFalse([x for x in self.souris.journal if x[1] in (0x0B, 0x0C, 0x06, 0x07)
                           or (x[1] == 0x01 and x[2] != 0x03)])
+
+
+@unittest.skipUnless(SAUVEGARDE.is_dir(), "sauvegarde de référence absente")
+class TestActivation(unittest.TestCase):
+    def setUp(self):
+        self.souris = FausseSourisProfils(charger_reference())
+        self.b = bh.Bragi(self.souris)
+
+    def test_set_refuse_en_mode_materiel(self):
+        with self.assertRaises(bh.ErreurBragi):
+            self.b.regler_propriete(bh.PROP_PROFIL_ACTIF, 1)  # modèle de l'essai 4
+        self.assertEqual(self.souris.props[0x6E], 0)
+
+    def test_activation_en_mode_logiciel_puis_retour(self):
+        self.assertEqual(bh.activer_profil(self.b, 3), (1, 2))
+        self.assertEqual(self.souris.mode, 1)
+        modes = [x[4] for x in self.souris.journal if x[1] == 0x01 and x[2] == 0x03]
+        self.assertEqual(modes, [2, 1])  # passage en logiciel puis retour en matériel
+        sets = [i for i, x in enumerate(self.souris.journal) if x[1] == 0x01]
+        self.assertEqual([self.souris.journal[i][2] for i in sets], [0x03, 0x6E, 0x03])
+
+    def test_index_relu_different(self):
+        orig = self.souris.echanger
+
+        def menteuse(p):
+            r = orig(p)
+            if p[1] == 0x02 and p[2] == 0x6E:
+                return r[:3] + b"\x00" + r[4:]  # la souris ne garde pas l'index
+            return r
+        self.souris.echanger = menteuse
+        with self.assertRaises(bh.ErreurBragi):
+            bh.activer_profil(self.b, 2)
+        self.assertEqual(self.souris.mode, 1)

@@ -810,6 +810,21 @@ def cmd_effacer(a):
         t.fermer()
 
 
+def activer_profil(b: Bragi, n: int) -> tuple[int, int]:
+    """SET 0x6e = n-1. La souris le refuse en mode matériel (InvalidState, essai 4 du 2026-12-08) :
+    le SET se fait en mode logiciel, puis on relit le mode et l'index APRÈS le retour au mode d'origine."""
+    with ModeLogiciel(b) as m:
+        b.regler_propriete(PROP_PROFIL_ACTIF, n - 1)
+        initial = m.initial
+    mode = b.lire_propriete(PROP_MODE)
+    relu = b.lire_propriete(PROP_PROFIL_ACTIF)
+    if mode != initial:
+        raise ErreurBragi(f"mode relu {mode}, attendu {initial}")
+    if relu != n - 1:
+        raise ErreurBragi(f"profil actif relu en mode {mode} : index {relu}, attendu {n - 1}")
+    return mode, relu
+
+
 def cmd_activer(a):
     t, b = ouvrir(a)
     try:
@@ -822,11 +837,8 @@ def cmd_activer(a):
         if not a.ecrire:
             print("SIMULATION : rien n'a été écrit (ajouter --ecrire pour appliquer)")
             return
-        b.regler_propriete(PROP_PROFIL_ACTIF, a.n - 1)
-        relu = b.lire_propriete(PROP_PROFIL_ACTIF)
-        if relu != a.n - 1:
-            raise ErreurBragi(f"profil actif relu : index {relu}, attendu {a.n - 1}")
-        print(f"profil {a.n} actif (index {relu} relu)")
+        mode, relu = activer_profil(b, a.n)
+        print(f"profil {a.n} actif (relu après retour au mode {mode} : index {relu})")
     finally:
         t.fermer()
 
