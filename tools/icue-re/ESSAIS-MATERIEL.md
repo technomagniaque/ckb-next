@@ -140,3 +140,66 @@ Arrêt au premier résultat inattendu (statut non nul, relecture différente, `l
 envoyer toute la sortie au coordinateur. Retour arrière manuel si un fichier d'essai reste :
 `effacer 2 --ecrire` (si le profil 1 est actif) ou, pour un fichier orphelin, ordre explicite du
 coordinateur (RemoveFile n'est pas exposé seul en ligne de commande).
+
+## Essai 5 — index matériel des boutons (préparé le 2026-12-09, NON EXÉCUTÉ, sur ordre du coordinateur)
+
+But : trouver l'index matériel u8 (0 à 16) de chaque bouton. La souris en a **17** : le fichier global
+`KeyMappings` (FileId 2), lu le 2026-12-09 (`sauvegardes/2026-12-09_21-51-56_keymappings`), fait 17
+octets, tous à `01` (ReportOnStdWhenKeyPressed).
+
+Méthode : le profil 2 « Essai index » est créé par copie du profil 1. On affecte aux index 5 à 15 une
+touche distincte sans effet, F13 à F23 (HID 0x68 à 0x72), en RemapWhilePressed (0x61). Leur
+rapport natif est mis à 0 dans la couche `af 0b` du profil, comme iCUE l'a fait pour les boutons 3
+et 4 du profil 1. Les index 0 à 4 restent intacts (clics, DPI, profil). L'index 16 n'est pas
+affecté : il est repéré par élimination (il garde son rapport natif). On active le profil 2,
+Étienne appuie sur chaque bouton, et l'écoute note quelle touche F sort.
+
+Confidentialité : l'écoute (`bragi_ecoute_slipstream.py`) n'ouvre **que** les interfaces dont le
+nom contient « CORSAIR SLIPSTREAM » **et** d'identifiant 1b1c:2b00 (event4 à event7 le 2026-12-09).
+Aucun autre clavier n'est ouvert. Pas de `sudo` : `eti` est dans le groupe `input`.
+
+```bash
+cd ~/Projets/ckb-next/tools/icue-re/outils
+# 0) conditions : aucun ckb-next ni iCUE ; trouver l'interface Bragi (page 0xFF42 usage 1)
+pgrep -a -i 'ckb|icue' || echo OK
+for h in /sys/class/hidraw/hidraw*; do echo "$(basename $h) $(grep HID_ID $h/device/uevent) $(od -An -tx1 -N5 $h/device/report_descriptor)"; done
+H=/dev/hidraw3            # celui qui affiche 1B1C:2B00 et « 06 42 ff 09 01 »
+S=~/Projets/icue-re/sauvegardes
+python3 -m unittest test_bragi_hwprofile test_bragi_affectations       # 48 tests OK
+# 1) sauvegarde de référence
+python3 bragi_hwprofile.py --peripherique $H sauvegarder $S/$(date +%F_%H-%M-%S)_avant-essai5
+# 2) profil 2 par copie (simulation puis écriture)
+python3 bragi_hwprofile.py --peripherique $H creer 2 --depuis 1 --nom "Essai index"
+python3 bragi_hwprofile.py --peripherique $H creer 2 --depuis 1 --nom "Essai index" --ecrire
+# 3) affectations 5→F13 … 15→F23 (simulation, relire le plan, puis écriture)
+B=""; for i in $(seq 5 15); do B="$B --bouton $i=F$((i + 8))"; done
+python3 bragi_affectations.py --peripherique $H affecter 2 $B
+python3 bragi_affectations.py --peripherique $H affecter 2 $B --ecrire
+python3 bragi_affectations.py --peripherique $H afficher 2               # 13 entrées, rapports 3-15 à 0
+# 4) activer le profil 2, puis écouter pendant qu'Étienne appuie sur chaque bouton, un par un
+python3 bragi_hwprofile.py --peripherique $H activer 2 --ecrire
+python3 bragi_ecoute_slipstream.py --duree 300 --journal $S/$(date +%F_%H-%M-%S)_essai5-ecoute.txt
+# 5) retour : profil 1, effacement du 2, sauvegarde finale
+python3 bragi_hwprofile.py --peripherique $H activer 1 --ecrire
+python3 bragi_hwprofile.py --peripherique $H effacer 2
+python3 bragi_hwprofile.py --peripherique $H effacer 2 --ecrire
+python3 bragi_hwprofile.py --peripherique $H sauvegarder $S/$(date +%F_%H-%M-%S)_apres-essai5
+# 6) comparaison : mêmes .bin, mêmes empreintes, même espace libre
+cd $S && A=$(ls -d *_avant-essai5 | tail -1) && B=$(ls -d *_apres-essai5 | tail -1) \
+  && diff <(cd $A && ls) <(cd $B && ls) && diff <(cd $A && sha256sum *.bin) <(cd $B && sha256sum *.bin) && echo IDENTIQUE
+```
+
+Plan attendu (vérifié hors ligne sur la fausse souris, `test_essai5_complet_retour_identique`) :
+- le profil 2 occupe 0x6d69 à 0x6d71, les 11 actions 0x6d72 (index 5, F13) à 0x6d7c (index 15, F23) ;
+- l'effacement supprime 20 fichiers (0x6d69 à 0x6d7c) et rend l'état d'avant, octet pour octet.
+
+Relevé à faire pendant l'étape 4, bouton par bouton (Étienne nomme le bouton, l'écoute donne la
+touche) : touche F13+k ⇒ index 5+k. Le clic gauche, le clic droit et la molette doivent rester
+normaux, le bouton DPI doit changer le palier, le bouton de profil doit passer au profil suivant.
+Attention : si on appuie sur le bouton de profil pendant l'étape 4, le profil actif change ; il faut
+alors revenir au profil 2 avant de continuer, et refaire `activer 1` à la fin dans tous les cas.
+
+Inconnues levées par l'essai : la souris accepte-t-elle une table `0xac3d` plus longue que
+l'originale (réécriture à une autre taille) ? une couche `af 0b` modifiée ? des actions clavier
+ajoutées par l'hôte ? Arrêt au premier résultat inattendu ; retour arrière : `activer 1 --ecrire`,
+puis `effacer 2 --ecrire`.
