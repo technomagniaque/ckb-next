@@ -203,3 +203,18 @@ Inconnues levées par l'essai : la souris accepte-t-elle une table `0xac3d` plus
 l'originale (réécriture à une autre taille) ? une couche `af 0b` modifiée ? des actions clavier
 ajoutées par l'hôte ? Arrêt au premier résultat inattendu ; retour arrière : `activer 1 --ecrire`,
 puis `effacer 2 --ecrire`.
+
+### Résultat de l'essai 5 (2026-12-10, Z640, Claude du CT 100 par SSH, Étienne aux boutons)
+
+- Premier passage F13-F23 : les appuis arrivent sur `hidraw6` (interface clavier « bitmap » du récepteur)
+  mais **paquets vides** : le descripteur de `hidraw6` ne couvre que les codes `0x00`-`0x67` (+ `0x87`-`0x8e`) ;
+  F13-F23 (`0x68`-`0x72`) ne peuvent pas y être rapportés. **Toute affectation clavier doit rester dans
+  `0x00`-`0x67`, `0x87`-`0x8e`, ou les modificateurs `0xe0`-`0xe7`.**
+- Second passage, lettres A-L sur les index 5-16 (profil 2 « Essai index ») : **boutons latéraux 1 à 12 =
+  index 5 à 16** (1→5, 2→6 … 12→16), confirmé par Étienne, par blocs de 3 (abc, def, ghi, jkl).
+- Index 0 à 4 = boutons du dessus (3 = DPI, 4 = profil suivant dans le profil 1 ; 0-2 supposés clics
+  gauche/droit/molette, non touchés).
+- Les boutons latéraux sans affectation n'envoient rien d'exploitable sur les interfaces standard (rapport
+  natif = canal vendeur) : en mode matériel, **chaque bouton latéral doit être affecté explicitement**.
+- Retour : profil 1 actif, profil 2 effacé, sauvegardes `2026-12-10_18-20-47_avant-essai5` et
+  `2026-12-10_18-27-09_apres-essai5` : **IDENTIQUE** (mêmes fichiers, mêmes SHA-256).
