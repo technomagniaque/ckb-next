@@ -40,6 +40,7 @@ const dpi_list mouse_dpi_list[] = {
     { P_DARK_CORE_RGB_PRO_SE, 18000 },
     { P_GLAIVE_PRO, 16000 },
     { P_SCIMITAR_ELITE_BRAGI, 18000 },
+    { P_SCIMITAR_ELITE_WL_SE, 33000 },
     { 0, 0 }, // Keep last and do not remove
 };
 
@@ -139,6 +140,7 @@ const device_desc models[] = {
     { V_CORSAIR, P_ST100, },
     // Misc
     { V_CORSAIR, P_GENERIC_BRAGI_DONGLE, },
+    { V_CORSAIR, P_SLIPSTREAM_DONGLE_2B00, },
 };
 
 const size_t N_MODELS = sizeof(models) / sizeof(device_desc);
@@ -254,7 +256,7 @@ const char* product_str(ushort product){
         return "m65e";
     if(product == P_SABRE_O || product == P_SABRE_L || product == P_SABRE_N || product == P_SABRE_O2)
         return "sabre";
-    if(product == P_SCIMITAR || product == P_SCIMITAR_PRO || product == P_SCIMITAR_ELITE || product == P_SCIMITAR_ELITE_BRAGI)
+    if(product == P_SCIMITAR || product == P_SCIMITAR_PRO || product == P_SCIMITAR_ELITE || product == P_SCIMITAR_ELITE_BRAGI || product == P_SCIMITAR_ELITE_WL_SE)
         return "scimitar";
     if(product == P_HARPOON || product == P_HARPOON_PRO)
         return "harpoon";
@@ -281,7 +283,7 @@ const char* product_str(ushort product){
         return "darkcore";
     if(product == P_ST100)
         return "st100";
-    if(product == P_GENERIC_BRAGI_DONGLE)
+    if(product == P_GENERIC_BRAGI_DONGLE || product == P_SLIPSTREAM_DONGLE_2B00)
         return "bragi_dongle";
     if(product == P_MM700)
         return "mm700";
