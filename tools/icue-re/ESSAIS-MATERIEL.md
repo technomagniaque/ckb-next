@@ -218,3 +218,14 @@ puis `effacer 2 --ecrire`.
   natif = canal vendeur) : en mode matériel, **chaque bouton latéral doit être affecté explicitement**.
 - Retour : profil 1 actif, profil 2 effacé, sauvegardes `2026-12-10_18-20-47_avant-essai5` et
   `2026-12-10_18-27-09_apres-essai5` : **IDENTIQUE** (mêmes fichiers, mêmes SHA-256).
+
+### Table d'Étienne écrite dans les 5 profils (2026-12-10 18:37-18:38, Z640)
+
+- Essai sur un profil 2 d'abord (consumer type 3 vérifié : rapports `02 cd 00`, `02 b5 00`, `02 b6 00` sur
+  `hidraw6`), validé par Étienne bouton par bouton ; 7 changé de Méta+T à Méta+D à sa demande.
+- Table (index = bouton latéral + 4) : 1 précédent, 2 lecture/pause, 3 suivant (consumer `0xb6`/`0xcd`/`0xb5`) ;
+  4-6 libres (réservés) ; 7 Méta+D ; 8 Méta+W ; 9 F12 ; 10 Ctrl+Méta+Gauche ; 11 Méta+G ;
+  12 Ctrl+Méta+Droite ; dessus inchangé (3 = DPI cycle, 4 = profil suivant).
+- Profil 1 modifié (profil 2 actif pendant l'écriture), profils 3-5 créés par copie du 1, profil 2 = même
+  table ; 11 entrées dans chacun ; profil 1 actif. Sauvegardes `2026-12-10_18-37-45_avant-table-5-profils`
+  et `2026-12-10_18-38-27_table-5-profils-ecrite`.
