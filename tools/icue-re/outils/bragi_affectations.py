@@ -5,7 +5,7 @@ Sous-commandes :
   afficher N                         table d'affectation du profil N, actions décodées, rapports natifs
   affecter N --bouton I=TOUCHES ...  ajoute des remappages clavier « tant que pressé » au profil N
 
-Exemples de TOUCHES : F13, META+G, CTRL+META+GAUCHE, 0x68 (code HID page 0x07). Une combinaison
+Exemples de TOUCHES : F12, MEDIA:LECTURE (SUIVANT, PRECEDENT…), META+G, CTRL+META+GAUCHE, 0x68 (code HID page 0x07). Une combinaison
 est une seule action clavier contenant plusieurs codes HID (format établi le 2026-12-09, voir
 LISEZMOI.md, « Affectations des boutons »).
 
@@ -62,14 +62,42 @@ def touches(texte: str) -> list[int]:
             v = TOUCHES[morceau]
         else:
             raise bh.ErreurBragi(f"touche inconnue « {morceau} » (noms : F1-F24, A-Z, 0-9, GAUCHE, META…)")
-        if not (0x04 <= v <= 0xA4 or 0xE0 <= v <= 0xE7):
-            raise bh.ErreurBragi(f"code HID {v:#04x} hors des plages clavier 0x04-0xa4 et 0xe0-0xe7")
+        if not (0x04 <= v <= 0x67 or 0x87 <= v <= 0x8E or 0xE0 <= v <= 0xE7):
+            # essai 5 (2026-12-10) : l'interface clavier du récepteur (hidraw6) ne rapporte que
+            # 0x00-0x67, 0x87-0x8e et les modificateurs ; F13-F24 (0x68-0x73) sortent vides
+            raise bh.ErreurBragi(f"code HID {v:#04x} non rapportable par le récepteur "
+                                 "(plages 0x04-0x67, 0x87-0x8e, 0xe0-0xe7)")
         if v in codes:
             raise bh.ErreurBragi(f"touche en double dans « {texte} »")
         codes.append(v)
     if not 1 <= len(codes) <= MAX_TOUCHES:
         raise bh.ErreurBragi(f"« {texte} » : 1 à {MAX_TOUCHES} touches")
     return codes
+
+
+MEDIAS = {"LECTURE": 0xCD, "SUIVANT": 0xB5, "PRECEDENT": 0xB6, "STOP": 0xB7, "MUET": 0xE2,
+          "VOLUME+": 0xE9, "VOLUME-": 0xEA}
+NOMS_MEDIAS = {v: k for k, v in MEDIAS.items()}
+
+
+def action_consumer(usage: int) -> bytes:
+    """Touche multimédia (page HID 0x0C, type 3) : `6e 07 03 | 00×5 | usage u16`."""
+    if not 0x01 <= usage <= 0x3FF:   # plage du rapport consumer (id 2) du récepteur
+        raise bh.ErreurBragi(f"usage consumer {usage:#06x} hors de 0x001-0x3ff")
+    data = struct.pack("<HB", bh.TYPE_ACTION, ACTION_CONSUMER) + OPTIONS_REMAP + struct.pack("<H", usage)
+    if not bh.action_bien_formee(data):
+        raise bh.ErreurBragi(f"action mal formée : {data.hex(' ')}")
+    return data
+
+
+def media(texte: str) -> bytes:
+    """« MEDIA:LECTURE » ou « MEDIA:0xcd » → action consumer."""
+    nom = texte.upper().split(":", 1)[1].strip()
+    if nom.startswith("0X"):
+        return action_consumer(int(nom, 16))
+    if nom not in MEDIAS:
+        raise bh.ErreurBragi(f"touche multimédia inconnue « {nom} » (noms : {', '.join(MEDIAS)})")
+    return action_consumer(MEDIAS[nom])
 
 
 def action_clavier(codes: list[int]) -> bytes:
@@ -89,7 +117,12 @@ def decrire_action(data: bytes) -> str:
         charge = f"bouton {data[8]}"
     else:
         v = struct.unpack_from("<H", data, 8)[0]
-        charge = FONCTIONS_INTERNES.get(v, f"{v:#06x}") if typ == ACTION_INTERNE else f"{v:#06x}"
+        if typ == ACTION_INTERNE:
+            charge = FONCTIONS_INTERNES.get(v, f"{v:#06x}")
+        elif typ == ACTION_CONSUMER:
+            charge = NOMS_MEDIAS.get(v, f"{v:#06x}")
+        else:
+            charge = f"{v:#06x}"
     return f"{NOMS_ACTIONS[typ]} : {charge} (options {opts})"
 
 
@@ -203,7 +236,8 @@ def planifier_affectation(liste_brut: bytes, occupes: list[int], contenus: dict[
     nouveaux, ajouts = {}, []
     for i, bouton in enumerate(sorted(demandes)):
         fid = suivant + i
-        nouveaux[fid] = action_clavier(demandes[bouton])
+        d = demandes[bouton]
+        nouveaux[fid] = d if isinstance(d, bytes) else action_clavier(d)
         ajouts.append(Entree(bouton, 0, [(fid, EXEC_TANT_QUE_PRESSE)]))
         rapports[bouton] = RAPPORT_AUCUN    # comme iCUE pour les boutons 3 et 4 du profil 1
     besoin = sum(len(d) + bh.OCTETS_PAR_FICHIER_CREE for d in nouveaux.values()) + 8 * len(demandes)
@@ -287,7 +321,7 @@ def demandes_depuis(textes: list[str]) -> dict[int, list[int]]:
         bouton = int(i, 0)
         if bouton in demandes:
             raise bh.ErreurBragi(f"bouton {bouton} demandé deux fois")
-        demandes[bouton] = touches(v)
+        demandes[bouton] = media(v) if v.upper().startswith("MEDIA:") else touches(v)
     return demandes
 
 
@@ -340,7 +374,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     s = sp.add_parser("afficher"); s.add_argument("n", type=int); s.set_defaults(f=cmd_afficher)
     s = sp.add_parser("affecter"); s.add_argument("n", type=int)
-    s.add_argument("--bouton", action="append", required=True, help="INDEX=TOUCHES, ex. 5=F13 ou 11=META+G")
+    s.add_argument("--bouton", action="append", required=True, help="INDEX=TOUCHES, ex. 5=1, 6=MEDIA:LECTURE ou 11=META+G")
     s.add_argument("--ecrire", action="store_true", help="appliquer réellement (sinon simulation)")
     s.set_defaults(f=cmd_affecter)
     a = ap.parse_args(argv)

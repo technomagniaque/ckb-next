@@ -22,15 +22,16 @@ ESSAI5 = {i: [0x68 + i - 5] for i in range(5, 16)}   # index 5 à 15 → F13 à 
 
 class TestTouchesEtActions(unittest.TestCase):
     def test_touches(self):
-        self.assertEqual(ba.touches("F13"), [0x68])
-        self.assertEqual(ba.touches("F23"), [0x72])
         self.assertEqual(ba.touches("F12"), [0x45])
+        self.assertEqual(ba.touches("1"), [0x1E])
+        self.assertEqual(ba.touches("8"), [0x25])
         self.assertEqual(ba.touches("meta+g"), [0xE3, 0x0A])
         self.assertEqual(ba.touches("CTRL+META+GAUCHE"), [0xE0, 0xE3, 0x50])
-        self.assertEqual(ba.touches("0x68"), [0x68])
+        self.assertEqual(ba.touches("0x67"), [0x67])
 
     def test_touches_refusees(self):
-        for t in ("F25", "META+META", "0x01", "0xe8", "A+B+C+D+E+F+G", ""):
+        # F13-F23 : non rapportables par le récepteur (essai 5, 2026-12-10)
+        for t in ("F25", "F13", "F23", "0x68", "META+META", "0x01", "0xe8", "A+B+C+D+E+F+G", ""):
             with self.assertRaises(bh.ErreurBragi, msg=t):
                 ba.touches(t)
 
@@ -48,8 +49,16 @@ class TestTouchesEtActions(unittest.TestCase):
         self.assertFalse(bh.action_bien_formee(bytes.fromhex("6e0701000000000000")))       # 0 touche
 
     def test_demandes(self):
-        self.assertEqual(ba.demandes_depuis(["5=F13", "11=META+G"]), {5: [0x68], 11: [0xE3, 0x0A]})
-        for t in (["5F13"], ["5=F13", "5=F14"]):
+        self.assertEqual(ba.demandes_depuis(["5=F12", "11=META+G"]), {5: [0x45], 11: [0xE3, 0x0A]})
+        d = ba.demandes_depuis(["5=MEDIA:PRECEDENT", "6=media:lecture", "7=MEDIA:SUIVANT"])
+        self.assertEqual(d[5].hex(" "), "6e 07 03 00 00 00 00 00 b6 00")
+        self.assertEqual(d[6].hex(" "), "6e 07 03 00 00 00 00 00 cd 00")
+        self.assertEqual(d[7].hex(" "), "6e 07 03 00 00 00 00 00 b5 00")
+        self.assertIn("consumer : LECTURE", ba.decrire_action(d[6]))
+        for t in (["5=MEDIA:RIEN"], ["5=MEDIA:0x400"]):
+            with self.assertRaises(bh.ErreurBragi, msg=t):
+                ba.demandes_depuis(t)
+        for t in (["5F12"], ["5=F12", "5=F11"]):
             with self.assertRaises(bh.ErreurBragi):
                 ba.demandes_depuis(t)
 
@@ -106,6 +115,23 @@ class TestEssai5(unittest.TestCase):
             liste, occ, contenus = bh._lire_tout(self.b)
         return ba.planifier_affectation(liste, occ, contenus, n, ESSAI5 if demandes is None else demandes,
                                         actif, self.souris.props[0x3E])
+
+    def test_table_finale_etienne(self):
+        """Table du 2026-12-10 : 1-3 multimédia, 9 F12, 10-12 bureaux et grille ; écrite puis relue."""
+        self._creer_profil_2()
+        demandes = ba.demandes_depuis(["5=MEDIA:PRECEDENT", "6=MEDIA:LECTURE", "7=MEDIA:SUIVANT",
+                                       "13=F12", "14=CTRL+META+GAUCHE", "15=META+G", "16=CTRL+META+DROITE"])
+        plan = self._plan(demandes)
+        self.assertEqual(plan.nouveaux[0x6D72].hex(" "), "6e 07 03 00 00 00 00 00 b6 00")
+        self.assertEqual(plan.nouveaux[0x6D75].hex(" "), "6e 07 01 00 00 00 00 00 01 45")
+        self.assertEqual(plan.nouveaux[0x6D78].hex(" "), "6e 07 01 00 00 00 00 00 03 e0 e3 4f")
+        with bh.ModeLogiciel(self.b):
+            ba.executer_affectation(self.b, plan)
+            _l, _o, profils = bh.charger_profils(self.b.lire_fichier)
+        texte = ba.decrire_affectations(next(p for p in profils if p.emplacement == 2))
+        for attendu in ("consumer : PRECEDENT", "consumer : LECTURE", "consumer : SUIVANT", "F12",
+                        "CTRL+META+GAUCHE", "META+G", "CTRL+META+DROITE", "DPI cycle"):
+            self.assertIn(attendu, texte)
 
     def test_essai5_complet_retour_identique(self):
         self._creer_profil_2()
@@ -172,11 +198,12 @@ class TestEssai5(unittest.TestCase):
         orig = bh.ouvrir
         bh.ouvrir = lambda a: (type("T", (), {"fermer": lambda s: None})(), self.b)
         try:
-            argv = ["affecter", "2"] + sum((["--bouton", f"{i}=F{13 + i - 5}"] for i in range(5, 16)), [])
+            # essai 5 refait avec des lettres (A-K) : F13-F23 ne sortent pas du récepteur
+            argv = ["affecter", "2"] + sum((["--bouton", f"{i}={chr(ord('A') + i - 5)}"] for i in range(5, 16)), [])
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(ba.main(argv), 0)
             self.assertIn("SIMULATION", out.getvalue())
-            self.assertIn("6e 07 01 00 00 00 00 00 01 72", out.getvalue())
+            self.assertIn("6e 07 01 00 00 00 00 00 01 0e", out.getvalue())
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(ba.main(["afficher", "1"]), 0)
             self.assertIn("DPI cycle", out.getvalue())
