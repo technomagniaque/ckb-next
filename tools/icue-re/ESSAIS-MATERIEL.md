@@ -229,3 +229,11 @@ puis `effacer 2 --ecrire`.
 - Profil 1 modifié (profil 2 actif pendant l'écriture), profils 3-5 créés par copie du 1, profil 2 = même
   table ; 11 entrées dans chacun ; profil 1 actif. Sauvegardes `2026-12-10_18-37-45_avant-table-5-profils`
   et `2026-12-10_18-38-27_table-5-profils-ecrite`.
+
+### Correction : boutons 8 et 11 échangés (2026-12-10 18:43, demande d'Étienne)
+
+- 8 = Méta+G (vue en grille, index 12), 11 = Méta+W (aperçu, index 15), dans les 5 profils.
+- Réécriture en place des deux fichiers d'action de chaque profil (contenu contrôlé avant, relu après, aucun
+  fichier créé ni effacé) : `outils/bragi_echanger_8_11.py` (profil actif refusé : profil 2 activé le temps
+  d'écrire le 1). Sauvegardes automatiques `2026-12-10_18-43-01_avant-echange-8-11` (profils 2-5) et
+  `2026-12-10_18-43-04_avant-echange-8-11` (profil 1) ; état final `2026-12-10_18-43-36_etat-final-8-11-echanges`.
