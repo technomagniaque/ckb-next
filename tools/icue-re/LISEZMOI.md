@@ -181,3 +181,27 @@ Méta+Ctrl+Droite  : 6e 07 01 00 00 00 00 00 03 e0 e3 4f
 Les 20 octets sont lus exactement, sans reste. C'est cohérent avec iCUE, qui met `0x21` par défaut
 pour une action DPI et `0x02` si elle est réglée « au relâchement ». Les boutons 3 et 4 sont donc
 très probablement le bouton DPI et le bouton de profil.
+
+### Index des 16 boutons et valeurs par défaut : ce qui manque
+
+- **iCUE 4.33.138 n'a pas de fiche pour la Scimitar Elite Wireless SE** : aucun des 142 champs
+  `UsbIds` des modules (`modules/*.dll`, fiches `:/devices/*_manifest.cuebmf`) ne contient 0x2b22 ni
+  0x2b00. Les fiches `scimitar*`, `scimitar_elite_rgb` et `scimitar_pro_rgb` sont des modèles filaires
+  à l'ancien protocole, et leur `DeviceSpecificDefaultActions` est vide (`{}`). Pour la Scimitar Elite
+  RGB, `VendorBitmapPositionsKeyMapping` donne 6 = ProfileSwitch, 7 = DpiToggle, 9…20 = G1…G12, mais
+  c'est la numérotation de l'ancien protocole, **pas** les index matériels Bragi.
+- **L'index matériel u8 des 16 boutons n'est donc pas établi**. Seuls le 3 (action DPI) et le 4
+  (profil) sont déduits du profil 1. Hypothèse, non prouvée : 0 gauche, 1 droit, 2 molette,
+  3 DPI, 4 profil, puis les 12 latéraux. Pour l'établir :
+  - lire le fichier global `KeyMappings` (FileId 2, type `0x0baf`) : une entrée par bouton, dans
+    l'ordre des index matériels ;
+  - ou faire un essai documenté : affecter un code clavier distinct à l'index N, appuyer sur
+    chaque bouton et noter ce qui sort (`evtest`).
+- **Boutons latéraux muets** : `KeyMappingLayout` (`0x0baf`) donne à chaque bouton une
+  `MappingConfiguration` (`key_mapping_layout` : NoReport 0, ReportOnStdWhenKeyPressed 1,
+  …Fn 2, …Fn2 4, …Ctrl 8, …Alt 0x10, …Shift 0x20). iCUE l'écrit avec **1** pour chaque bouton
+  (ou 0x39 si l'appareil a la capacité 0x183), dans `FUN_180d308c0`. Si le plantage a laissé ce
+  fichier à 0 (NoReport), les boutons sans affectation n'envoient rien, ce qui correspond au
+  symptôme constaté. À vérifier en **lecture** du fichier 2 avant toute écriture.
+- Il n'y a donc pas de table de valeurs par défaut dans iCUE 4.33 pour ce modèle. La valeur par
+  défaut d'un bouton sans entrée dans `0xac3d` est son rapport HID natif, réglé par `KeyMappings`.
