@@ -131,3 +131,53 @@ Méta+G            : 6e 07 01 00 00 00 00 00 02 e3 0a
 Méta+Ctrl+Gauche  : 6e 07 01 00 00 00 00 00 03 e0 e3 50
 Méta+Ctrl+Droite  : 6e 07 01 00 00 00 00 00 03 e0 e3 4f
 ```
+
+### Table d'affectation (`0xac3d`, `AssignmentMapFileLayout`)
+
+```
+3d ac | 2 octets ignorés par le lecteur (00 00) |
+  répété jusqu'à la fin du fichier :
+    bouton u8 | n u8 | X u16 | n × ( fichier d'action u16 | ExecutionOption u16 )
+```
+
+- `bouton` : **index matériel u8** du bouton (pas un `UniversalKey::Id`, qui est plus grand).
+- `X` : u16 lu une fois par bouton et recopié dans chaque entrée. Il vaut 0 dans le profil 1.
+  Hypothèse : couche de modificateur (`KeyModifier` : None 0, Fn 1, Fn2 2, Ctrl 4, Alt 8, Shift 0x10).
+  Non prouvé : garder 0.
+- Variante de type `0x002d` (claviers à couches) : chaque entrée de 6 octets porte son propre `X`.
+  Elle ne concerne pas la Scimitar.
+- `ExecutionOption` (métaobjet Qt `bragiprotocol::hwp::actions::execution_option`, valeurs lues dans
+  ses données `qt_meta_data`) :
+
+| nom | valeur |
+|---|---|
+| TriggerOnPress | 0x01 |
+| TriggerOnRelease | 0x02 |
+| TriggerOnHold | 0x04 |
+| StopOnNextInvoke | 0x08 |
+| StopOnAnotherActionStart | 0x10 |
+| StopOnProfileChange | 0x20 |
+| StopOnRelease | 0x40 |
+| MacroOnPress / MacroOnRelease | 0x31 / 0x32 |
+| MacroWhilePressed / MacroToggle | 0x71 / 0x39 |
+| **RemapWhilePressed** | **0x61** (= appui + arrêt au relâchement + arrêt au changement de profil) |
+| RemapOnPressWithTerminate | 0x21 |
+| RemapToggle | 0x29 |
+| Text | 0x21 |
+
+  iCUE écrit `0x61` pour un remappage clavier ou souris ordinaire, `0x21` pour une fonction DPI ou de
+  profil sur appui, `0x02` pour une action sur relâchement (`ExecHint` OnRelease).
+
+**Vérification sur le profil 1 de la souris** (sauvegarde `2026-12-09_17-00-55_apres-essai4`) :
+
+```
+0x6d63 : 6e 07 | 04 | 01 00 00 00 00 | 06 00   → fonction interne 6 (DPI, comportement 3)
+0x6d64 : 6e 07 | 04 | 01 00 00 00 00 | 08 00   → fonction interne 8 (profil suivant, en boucle)
+0x6d65 : 3d ac | 00 00
+         03 01 | 00 00 | 63 6d 02 00             → bouton 3 : 0x6d63, TriggerOnRelease
+         04 01 | 00 00 | 64 6d 21 00             → bouton 4 : 0x6d64, appui (0x21)
+```
+
+Les 20 octets sont lus exactement, sans reste. C'est cohérent avec iCUE, qui met `0x21` par défaut
+pour une action DPI et `0x02` si elle est réglée « au relâchement ». Les boutons 3 et 4 sont donc
+très probablement le bouton DPI et le bouton de profil.
