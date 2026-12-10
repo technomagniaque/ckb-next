@@ -69,3 +69,65 @@ Les fichiers ne s'ouvrent qu'en mode logiciel (sinon statut `0x03`).
   InvalidOperation 8, InvalidFirmwareFile 9.
 - `PropertyId` : 152 entrées dans `bragi_properties.txt` (ex. OperatingMode 0x03,
   ActiveHardwareProfileIndex 0x6e, TotalStorageSize 0x3d, FreeStorageSize 0x3e).
+
+## Affectations des boutons (analyse du 2026-12-09, iCUE 4.33.138, aucune écriture sur la souris)
+
+Sources : `ActionLayoutParser`/`ActionSerializer` (`iCUE.dll.bragi.c`), le lecteur de fichiers de profil
+`FUN_181521af0` (aiguillage sur le type), `FUN_181518b60` (actions de remappage), `FUN_181519a30`
+(table d'affectation), les métaobjets Qt `bragiprotocol::hwp::actions::*`. Décompilation :
+`scripts/DecompileClasses.java`, `RefsAdresse.java`, `DecompileAt.java` (sorties `sortie/icue-assign*.c`).
+Toutes les valeurs sont en petit-boutiste (little-endian).
+
+### Type d'un fichier de profil
+
+Chaque fichier de profil commence par un **u16 de type** (lu par `FUN_181521af0`) ; les « en-têtes »
+déjà vus sont ces types : `0xf11e` racine (`1e f1`), `0xac3d` table d'affectation (`3d ac`),
+`0x076e` action de remappage (`6e 07`), `0x30ac` macro (`MacroActionFileLayout`, `ac 30`),
+`0x0baf` correspondance des touches (`KeyMappingLayout`, `af 0b`), `0xd43d` table de propriétés
+(`3d d4`), `0x6c69` éclairages (`69 6c`), `0xb10b` blob (`0b b1`).
+
+### Action de remappage (`0x076e`)
+
+```
+6e 07 | type u8 | options 5 octets | charge utile selon le type
+```
+
+| type | classe iCUE | charge utile |
+|---|---|---|
+| 1 | `HidKeyboardKeysRemapActionLayout` | `n` u8, puis `n` codes HID clavier u8 (page 0x07) |
+| 2 | `HidMouseButtonRemapActionLayout` | bouton u8 |
+| 3 | `HidConsumerKeyRemapActionLayout` | usage HID « consumer » u16 (page 0x0C) |
+| 4 | `InternalFunctionRemapActionLayout` | fonction interne u16 (tableau ci-dessous) |
+| 5 | `GamepadButtonFunctionRemapActionLayout` | u16 |
+
+Autre valeur : iCUE lève « Invalid remap type. ».
+
+- **Combinaison avec modificateurs = une seule action de type 1** : `buildKeyRemap` met dans la
+  liste toutes les touches de la combinaison (`KeyRemapAction::keyStroke`), et le lecteur rend une
+  liste de plus d'une touche sous forme de combinaison (`setKeyStroke`). Les modificateurs sont des
+  codes HID ordinaires : Ctrl G `0xe0`, Maj G `0xe1`, Alt G `0xe2`, **Méta G `0xe3`** (Ctrl D `0xe4`…
+  Méta D `0xe7`). **Pas besoin de macro** pour Méta+G ou Méta+Ctrl+Gauche.
+- Options (5 octets, `RemapOptions`) : pour un remappage clavier « tant que pressé », iCUE écrit
+  `00 00 00 00 00`. Pour « appui avec arrêt après un délai », il écrit le délai en centaines de ms
+  dans le premier u16. Pour une fonction interne DPI ou profil, il écrit `01 00 00 00 00` (sens du
+  1 : non établi, à recopier tel quel).
+
+Fonctions internes (constantes écrites par `ActionSerializer::visit(DpiAction)` via la table
+initialisée par `FUN_180253690`, et par `visit(ProfileSwitchingAction)`) :
+
+| valeur | action iCUE |
+|---|---|
+| 1, 2 | DPI : comportements 1 et 2 de `DpiAction` (DPI + / DPI −, à confirmer) |
+| 3 | DPI : comportement 0, écrit avec « tant que pressé » (`0x61`) : DPI de précision (« sniper »), à confirmer |
+| 6 | DPI : comportement 3 (cycle des paliers DPI, à confirmer) |
+| 4 / 8 | profil suivant (sans boucle / avec boucle) |
+| 5 / 9 | profil précédent (sans boucle / avec boucle) |
+
+Exemples prêts à écrire (déduits, pas encore essayés) :
+
+```
+F12               : 6e 07 01 00 00 00 00 00 01 45
+Méta+G            : 6e 07 01 00 00 00 00 00 02 e3 0a
+Méta+Ctrl+Gauche  : 6e 07 01 00 00 00 00 00 03 e0 e3 50
+Méta+Ctrl+Droite  : 6e 07 01 00 00 00 00 00 03 e0 e3 4f
+```
