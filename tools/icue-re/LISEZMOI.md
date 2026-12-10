@@ -52,7 +52,7 @@ Les fichiers ne s'ouvrent qu'en mode logiciel (sinon statut `0x03`).
 - `FileListing` (0x11) : `5b ab` (type), u16 nombre, puis les fichiers libres occupés.
 - Racine de profil (en-tête `1e f1`) : références u16 vers la table d'affectation (`3d ac`),
   la table des propriétés (`3d d4`, DPI et couleurs), le conteneur de blob (`0b b1 01`),
-  la liste d'éclairages (`69 6c`), une liste d'indicateurs (`af 0b`), puis le nom
+  la liste d'éclairages (`69 6c`), la correspondance des touches du profil (`af 0b`, `KeyMappingLayout`, appelée d'abord « liste d'indicateurs »), puis le nom
   (longueur u16 + texte).
 - Blob (`0b b1 02`) : XML `cereal` compressé zlib (copie du profil propre à iCUE).
 
@@ -203,5 +203,14 @@ très probablement le bouton DPI et le bouton de profil.
   (ou 0x39 si l'appareil a la capacité 0x183), dans `FUN_180d308c0`. Si le plantage a laissé ce
   fichier à 0 (NoReport), les boutons sans affectation n'envoient rien, ce qui correspond au
   symptôme constaté. À vérifier en **lecture** du fichier 2 avant toute écriture.
+  **Lu le 2026-12-09** (`bragi_lire_fichier.py`, sauvegarde `2026-12-09_21-51-56_keymappings`,
+  SHA-256 `ff5a51a6…`) : 17 octets **tous à `01`**, sans en-tête de type. La souris a donc
+  **17 boutons** (index 0 à 16), et aucun n'est en NoReport dans le fichier global. Cette
+  hypothèse est écartée. Chaque profil porte aussi sa propre couche `af 0b` (même format, après
+  le type u16 : 17 octets ; dans le profil 1, les index 3 et 4 sont à 0, parce qu'ils sont
+  remappés). C'est la `KeyMappingLayout` du profil, que les notes plus haut appelaient « liste
+  d'indicateurs ». Dans le profil 1, les index 5 à 16 sont à 1 : en mode matériel, les boutons
+  latéraux devraient envoyer leur rapport natif. Le symptôme « rien ne sort » est à revoir sans
+  démon ckb-next (le démon prenait le récepteur le 2026-12-09 à partir de 17:14).
 - Il n'y a donc pas de table de valeurs par défaut dans iCUE 4.33 pour ce modèle. La valeur par
   défaut d'un bouton sans entrée dans `0xac3d` est son rapport HID natif, réglé par `KeyMappings`.
