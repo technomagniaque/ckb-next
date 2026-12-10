@@ -353,6 +353,19 @@ def _u16_partout(data: bytes) -> set[int]:
     return {data[i] | data[i + 1] << 8 for i in range(len(data) - 1)}
 
 
+def action_bien_formee(data: bytes) -> bool:
+    """Action de remappage `6e 07 | type | 5 octets d'options | charge` (iCUE FUN_181518b60) :
+    type 1 clavier = n u8 + n codes HID (1 à 6) ; 2 souris = u8 ; 3 consumer, 4 interne, 5 manette = u16."""
+    if len(data) < 9 or struct.unpack_from("<H", data, 0)[0] != TYPE_ACTION:
+        return False
+    typ = data[2]
+    if typ == 1:
+        return 1 <= data[8] <= 6 and len(data) == 9 + data[8]
+    if typ == 2:
+        return len(data) == 9
+    return typ in (3, 4, 5) and len(data) == 10
+
+
 def champs_references(fid: int, data: bytes, occupes: set[int]) -> list[int]:
     """Offsets des champs « référence de fichier » d'une couche, selon son format connu.
 
@@ -379,8 +392,8 @@ def champs_references(fid: int, data: bytes, occupes: set[int]) -> list[int]:
     if typ == TYPE_PROPRIETES:
         Proprietes.lire(data)  # format entièrement décodé : u16 id + u32 valeur, aucune référence
         return []
-    if typ == TYPE_ACTION and len(data) != 10:
-        raise ErreurBragi(f"action {fid:#06x} : format inconnu ({len(data)} octets, seul 10 est connu)")
+    if typ == TYPE_ACTION and not action_bien_formee(data):
+        raise ErreurBragi(f"action {fid:#06x} : format inconnu ({len(data)} octets : {data.hex(' ')})")
     if typ == TYPE_ECLAIRAGES and data != b"\x69\x6c\x00\x00":
         raise ErreurBragi(f"liste d'éclairages {fid:#06x} non vide : format inconnu")
     if typ not in (TYPE_ACTION, TYPE_INDICATEURS, TYPE_ECLAIRAGES):
